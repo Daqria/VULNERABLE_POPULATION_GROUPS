@@ -1,0 +1,10 @@
+venv/
+social_russia_data/
+plots/
+.git/
+.vscode/
+__pycache__/
+**/__pycache__/
+*.ipynb
+.DS_Store
+for_prod/dashboard.html

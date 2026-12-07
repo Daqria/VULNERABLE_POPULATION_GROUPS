@@ -5,7 +5,6 @@ from fastapi import FastAPI, HTTPException
 from fastapi.responses import FileResponse
 from pydantic import BaseModel
 
-# чтобы helping_funcs находился при запуске из любой папки
 sys.path.append(os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
 
 from helping_funcs import add_synthetic_data, make_prediction_func, make_dashboard, DASHBOARD_PATH

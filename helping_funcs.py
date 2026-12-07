@@ -17,7 +17,6 @@ import sqlite3
 import joblib
 import os
 
-# пути к файлам прода (чтобы работало из любой папки)
 PROD_DIR = os.path.join(os.path.dirname(os.path.abspath(__file__)), 'for_prod')
 DB_PATH = os.path.join(PROD_DIR, 'regions.db')
 MODEL_PATH = os.path.join(PROD_DIR, 'cluster_pipe.joblib')
@@ -31,7 +30,6 @@ PLOT_GROUPS = {
     'Алкоголизм и наркомания': ['alco_last', 'alco_trend', 'drugs_last', 'drugs_trend'],
 }
 
-# названия признаков для графиков
 FEATURE_NAMES = {
     'birth_rate_last': 'Рождаемость на 1000 человек (среднее за 3 года)',
     'birth_rate_trend': 'Рождаемость: изменение в год',
@@ -51,7 +49,6 @@ FEATURE_NAMES = {
     'drugs_trend': 'Наркомания: изменение в год',
 }
 
-# цвета кластеров
 CLUSTER_COLORS = {'Благополучные': '#2a9d8f', 'Средние': '#e9c46a', 'Неблагополучные': '#e76f51'}
 
 
@@ -451,7 +448,6 @@ def add_synthetic_data():
     return True
 
 
-# Вторая команда в приложении
 def make_prediction_func():
     with sqlite3.connect(DB_PATH) as conn:
         history = pd.read_sql('SELECT * FROM history', conn)
@@ -463,12 +459,10 @@ def make_prediction_func():
     pipe = model['pipe']
     names = model['names']
 
-    # признаки с регионами и метками
     features = merged_df[['region', 'district']].join(pipe[0].transform(merged_df))
     features['labels'] = pipe.predict(merged_df)
     features['cluster_name'] = features['labels'].map(names)
 
-    # стандартизованные признаки для профиля кластеров
     scaled = pd.DataFrame(pipe[1].transform(features[FEATURES]), columns=FEATURES)
     scaled['cluster_name'] = features['cluster_name']
 
