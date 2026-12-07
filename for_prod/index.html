@@ -1,0 +1,60 @@
+<!DOCTYPE html>
+<html lang="ru">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Кластеры регионов России</title>
+  <link rel="stylesheet" href="https://cdn.jsdelivr.net/npm/@picocss/pico@2/css/pico.min.css">
+  <style>
+    main.container { max-width: 640px; padding-top: 4rem; }
+    .actions { display: grid; gap: 1rem; }
+    .actions button, .actions a { width: 100%; margin: 0; }
+    #status { min-height: 1.5rem; margin-top: 1.5rem; }
+  </style>
+</head>
+<body>
+<main class="container">
+  <hgroup>
+    <h1>Кластеры регионов России</h1>
+    <p>Определение регионов, которые больше всего нуждаются в социальной поддержке</p>
+  </hgroup>
+
+  <div class="actions">
+    <button id="create" class="secondary">1. Создать новые данные</button>
+    <button id="predict">2. Сделать предсказание</button>
+    <a href="/dashboard" role="button" class="outline">3. Открыть дашборд</a>
+  </div>
+
+  <p id="status"></p>
+
+  <footer>
+    <small>Новые данные синтетические (2023 год): продолжение трендов прошлых лет со случайным шумом.
+      <a href="/docs">API</a></small>
+  </footer>
+</main>
+
+<script>
+  const statusEl = document.getElementById('status');
+
+  async function run(button, url, okText) {
+    button.setAttribute('aria-busy', 'true');
+    statusEl.textContent = '';
+    try {
+      const res = await fetch(url);
+      if (!res.ok) throw new Error(res.status);
+      statusEl.innerHTML = okText;
+    } catch (e) {
+      statusEl.textContent = 'Ошибка: ' + e.message;
+    } finally {
+      button.removeAttribute('aria-busy');
+    }
+  }
+
+  document.getElementById('create').onclick = (e) =>
+    run(e.target, '/create_data', '✅ Новые данные созданы. Теперь сделайте предсказание.');
+
+  document.getElementById('predict').onclick = (e) =>
+    run(e.target, '/make_prediction', '✅ Предсказание готово. <a href="/dashboard">Открыть дашборд →</a>');
+</script>
+</body>
+</html>

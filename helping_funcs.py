@@ -13,6 +13,46 @@ from sklearn.preprocessing import FunctionTransformer
 
 from sklearn.pipeline import Pipeline
 
+import sqlite3
+import joblib
+import os
+
+# пути к файлам прода (чтобы работало из любой папки)
+PROD_DIR = os.path.join(os.path.dirname(os.path.abspath(__file__)), 'for_prod')
+DB_PATH = os.path.join(PROD_DIR, 'regions.db')
+MODEL_PATH = os.path.join(PROD_DIR, 'cluster_pipe.joblib')
+DASHBOARD_PATH = os.path.join(PROD_DIR, 'dashboard.html')
+
+PLOT_GROUPS = {
+    'Демография и здоровье детей': ['birth_rate_last', 'birth_rate_trend', 'inf_mor_last', 'inf_mor_trend'],
+    'Инвалидность': ['disabled_employable_last', 'disabled_employable_trend'],
+    'Бедность': ['pov_percent_poverty_percent_last', 'pov_percent_poverty_percent_trend'],
+    'Доходы и производство': ['per_cap_income_last', 'real_incomes_mean', 'region_prod_last', 'region_prod_trend'],
+    'Алкоголизм и наркомания': ['alco_last', 'alco_trend', 'drugs_last', 'drugs_trend'],
+}
+
+# названия признаков для графиков
+FEATURE_NAMES = {
+    'birth_rate_last': 'Рождаемость на 1000 человек (среднее за 3 года)',
+    'birth_rate_trend': 'Рождаемость: изменение в год',
+    'inf_mor_last': 'Младенческая смертность на 1000 родившихся (среднее за 3 года)',
+    'inf_mor_trend': 'Младенческая смертность: изменение в год',
+    'disabled_employable_last': 'Инвалиды трудоспособного возраста на 1000 человек (среднее за 3 года)',
+    'disabled_employable_trend': 'Инвалидность трудоспособных: изменение в год',
+    'pov_percent_poverty_percent_last': 'Доля населения за чертой бедности, % (среднее за 3 года)',
+    'pov_percent_poverty_percent_trend': 'Бедность: изменение в п.п. в год',
+    'per_cap_income_last': 'Среднедушевой доход к медиане по регионам (среднее за 3 года)',
+    'real_incomes_mean': 'Реальные доходы, % к предыдущему году (среднее за 6 лет)',
+    'region_prod_last': 'Собственное производство на человека к медиане (среднее за 3 года)',
+    'region_prod_trend': 'Собственное производство: изменение в год',
+    'alco_last': 'Впервые выявленный алкоголизм на 100 тыс. (среднее за 3 года)',
+    'alco_trend': 'Алкоголизм: изменение в год',
+    'drugs_last': 'Впервые выявленная наркомания на 100 тыс. (среднее за 3 года)',
+    'drugs_trend': 'Наркомания: изменение в год',
+}
+
+# цвета кластеров
+CLUSTER_COLORS = {'Благополучные': '#2a9d8f', 'Средние': '#e9c46a', 'Неблагополучные': '#e76f51'}
 
 
 # Данная функция предназначена для изменения формата таблиц
@@ -225,10 +265,10 @@ def add_without_ao(df, total_name, new_name, pop_df, col='region'):
 
 
 
-def plot_cluster_profile(grouped_data, n_clusters):
+def plot_cluster_profile(grouped_data, n_clusters, show=True):
     # Нормализуем сгруппированные данные, приводя их к масштабу 0-1.
     scaler = preprocessing.MinMaxScaler()
-    grouped_data = pd.DataFrame(scaler.fit_transform(grouped_data), columns=grouped_data.columns)
+    grouped_data = pd.DataFrame(scaler.fit_transform(grouped_data), columns=grouped_data.columns, index=grouped_data.index)
     # Создаем список признаков
     features = grouped_data.columns
     # Создаем пустую фигуру
@@ -240,17 +280,19 @@ def plot_cluster_profile(grouped_data, n_clusters):
             r=grouped_data.iloc[i].values, # радиусы
             theta=features, # название засечек
             fill='toself', # заливка многоугольника цветом
-            name=f'Cluster {i}', # название - номер кластера
+            name=str(grouped_data.index[i]), # название кластера
+            line_color=CLUSTER_COLORS.get(grouped_data.index[i]), # цвет кластера (если есть)
         ))
     # Обновляем параметры фигуры
     fig.update_layout(
         showlegend=True, # отображение легенды
-        autosize=False, # устаналиваем свои размеры графика
-        width=800, # ширина (в пикселях)
         height=800, # высота (в пикселях)
+        template='plotly_white', # светлый фон
     )
     # Отображаем фигуру
-    fig.show()
+    if show:
+        fig.show()
+    return fig
 
 
 
@@ -350,12 +392,169 @@ def find_outliers(df, col='region', k=1.5, low_is_bad=LOW_IS_BAD):
 
 
 # Боксплоты признака по кластерам
-def plot_cluster_box(df, cols, labels='labels'):
+def plot_cluster_box(df, cols, labels='labels', show=True):
     if isinstance(cols, str):
         cols = [cols]
+    figs = []
     for col in cols:
         fig = px.box(df.sort_values(labels), x=labels, y=col, points='all',
-                     hover_data=['region', 'district'], title=col)
-        fig.update_xaxes(type='category')
-        fig.update_layout(width=800, height=500)
-        fig.show()
+                     hover_data=['region', 'district'], title=FEATURE_NAMES.get(col, col),
+                     color=labels, color_discrete_map=CLUSTER_COLORS,
+                     category_orders={labels: list(CLUSTER_COLORS)})
+        fig.update_xaxes(type='category', title=None)
+        fig.update_yaxes(title=None)
+        fig.update_layout(height=450, showlegend=False, boxmode='overlay', template='plotly_white')
+        if show:
+            fig.show()
+        figs.append(fig)
+    return figs
+
+PERCENT = ('pov_percent_poverty_percent_', 'welfare_', 'poor_child_', 'small_house_')
+
+def make_synthetic_table(history, year=2023, noise=1.0, seed=None):
+    year_cols = [c for c in history.columns if c[-4:].isdigit()]
+    last_year = max(int(c[-4:]) for c in year_cols)
+    if year <= last_year:
+        raise ValueError(f'год должен быть больше {last_year}')
+
+    rng = np.random.default_rng(seed)
+    res = history[['region', 'district']].copy()
+    prefixes = sorted(set(c[:-4] for c in year_cols))
+
+    for p in prefixes:
+        cols = sorted(c for c in year_cols if c[:-4] == p)[-6:]
+        x = np.array([int(c[-4:]) for c in cols])
+        values = []
+        for _, row in history[cols].iterrows():
+            mask = row.notna().values
+            xs, ys = x[mask], row.values[mask].astype(float)
+            if len(ys) >= 2:
+                k, b = np.polyfit(xs, ys, 1)
+                resid_std = np.std(ys - (k * xs + b))
+                v = k * year + b + rng.normal(0, resid_std * noise)
+            elif len(ys) == 1:
+                v = ys[0]
+            else:
+                v = np.nan
+            values.append(v)
+        values = np.clip(values, 0, 100 if p in PERCENT else None)
+        res[f'{p}{year}'] = values
+    return res
+
+# Первая команда в приложении
+def add_synthetic_data():
+    with sqlite3.connect(DB_PATH) as conn:
+        history = pd.read_sql('SELECT * FROM history', conn)
+    synth_data = make_synthetic_table(history)
+    with sqlite3.connect(DB_PATH) as conn:
+        synth_data.to_sql('new_data', conn, index=False, if_exists='replace')
+    return True
+
+
+# Вторая команда в приложении
+def make_prediction_func():
+    with sqlite3.connect(DB_PATH) as conn:
+        history = pd.read_sql('SELECT * FROM history', conn)
+        synth_data = pd.read_sql('SELECT * FROM new_data', conn)
+    synth_data = synth_data.drop(columns=['labels'], errors='ignore')
+    merged_df = pd.merge(history, synth_data, how='inner', on=['region', 'district'])
+
+    model = joblib.load(MODEL_PATH)
+    pipe = model['pipe']
+    names = model['names']
+
+    # признаки с регионами и метками
+    features = merged_df[['region', 'district']].join(pipe[0].transform(merged_df))
+    features['labels'] = pipe.predict(merged_df)
+    features['cluster_name'] = features['labels'].map(names)
+
+    # стандартизованные признаки для профиля кластеров
+    scaled = pd.DataFrame(pipe[1].transform(features[FEATURES]), columns=FEATURES)
+    scaled['cluster_name'] = features['cluster_name']
+
+    synth_data['labels'] = features['cluster_name']
+    with sqlite3.connect(DB_PATH) as conn:
+        synth_data.to_sql('new_data', conn, index=False, if_exists='replace')
+    return features, scaled
+
+
+def make_dashboard(features, scaled, path=DASHBOARD_PATH):
+    order = list(CLUSTER_COLORS)
+    counts = features['cluster_name'].value_counts()
+
+    cards = ''.join(
+        f'<article class="card" style="border-top-color:{CLUSTER_COLORS[name]}">'
+        f'<span class="num">{counts.get(name, 0)}</span><span>{name}</span></article>'
+        for name in order
+    )
+
+    table = features[['cluster_name', 'district', 'region']].copy()
+    table['cluster_name'] = pd.Categorical(table['cluster_name'], categories=order, ordered=True)
+    table = (table.groupby(['cluster_name', 'district'], observed=True)['region']
+             .agg(', '.join).reset_index()
+             .rename(columns={'cluster_name': 'Кластер', 'district': 'Округ', 'region': 'Регионы'}))
+    regions_html = table.to_html(index=False, border=0)
+
+    gr = scaled.groupby('cluster_name').mean(numeric_only=True).reindex(order).dropna(how='all')
+    profile = plot_cluster_profile(gr, len(gr), show=False)
+    profile_html = profile.to_html(full_html=False, include_plotlyjs='cdn')
+
+    boxes_html = ''
+    for group, cols in PLOT_GROUPS.items():
+        figs = plot_cluster_box(features, cols, labels='cluster_name', show=False)
+        boxes_html += f'<h3>{group}</h3><div class="plots">'
+        boxes_html += ''.join(f.to_html(full_html=False, include_plotlyjs=False,
+                                        config={'responsive': True}) for f in figs)
+        boxes_html += '</div>'
+
+    html = f'''<!DOCTYPE html>
+<html lang="ru">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Кластеры регионов России</title>
+  <link rel="stylesheet" href="https://cdn.jsdelivr.net/npm/@picocss/pico@2/css/pico.min.css">
+  <style>
+    nav {{ position: sticky; top: 0; z-index: 10; background: var(--pico-background-color);
+           border-bottom: 1px solid var(--pico-muted-border-color); }}
+    section {{ padding-top: 2rem; scroll-margin-top: 4rem; }}
+    .cards {{ display: grid; grid-template-columns: repeat(auto-fit, minmax(180px, 1fr)); gap: 1rem; }}
+    .card {{ border-top: 6px solid; margin: 0; display: flex; flex-direction: column; }}
+    .card .num {{ font-size: 2.2rem; font-weight: 700; line-height: 1.1; }}
+    .plots {{ display: grid; grid-template-columns: 1fr 1fr; gap: 1rem; }}
+    .plots > div {{ min-width: 0; }}
+    @media (max-width: 900px) {{ .plots {{ grid-template-columns: 1fr; }} }}
+    td, th {{ font-size: 0.9rem; vertical-align: top; }}
+  </style>
+</head>
+<body>
+<main class="container">
+  <nav>
+    <ul><li><strong>Кластеры регионов России</strong></li></ul>
+    <ul>
+      <li><a href="#regions" role="button" class="outline">Регионы</a></li>
+      <li><a href="#profile" role="button" class="outline">Профиль</a></li>
+      <li><a href="#boxes" role="button" class="outline">Признаки</a></li>
+    </ul>
+  </nav>
+
+  <section>
+    <p>Регионы разбиты на три кластера по социально-экономическим показателям.
+       Данные за 2023 год синтетические: линейная экстраполяция тренда с шумом.</p>
+    <div class="cards">{cards}</div>
+  </section>
+
+  <section id="regions"><h2>Регионы по кластерам</h2>{regions_html}</section>
+  <section id="profile">
+    <h2>Профиль кластеров</h2>
+    <p><small>Средние стандартизованные значения признаков, приведённые к шкале 0–1 между кластерами.</small></p>
+    {profile_html}
+  </section>
+  <section id="boxes"><h2>Признаки по кластерам</h2>{boxes_html}</section>
+</main>
+</body>
+</html>'''
+
+    with open(path, 'w', encoding='utf-8') as f:
+        f.write(html)
+    return path
